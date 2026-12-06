@@ -38,6 +38,8 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-server.h>
 
@@ -51,6 +53,7 @@ static struct {
 	int display;
 	char display_name[16];
 	int abstract_fd, unix_fd, wm_fd;
+	pid_t pid;
 	bool display_open, xwm_initialized, initializing, finalizing;
 } xserver = {
 	.abstract_fd = -1,
@@ -59,6 +62,42 @@ static struct {
 };
 
 struct swc_xserver swc_xserver;
+
+/* Returns true while the child is ours and running. ECHILD means another
+ * SIGCHLD handler already reaped it, so the PID must not be signalled. */
+static bool
+xwayland_running(void)
+{
+	pid_t result;
+	do
+		result = waitpid(xserver.pid, NULL, WNOHANG);
+	while (result < 0 && errno == EINTR);
+	if (result != 0) {
+		xserver.pid = -1;
+		return false;
+	}
+	return true;
+}
+
+static void
+terminate_xwayland(void)
+{
+	if (xserver.pid <= 0 || !xwayland_running())
+		return;
+	kill(xserver.pid, SIGTERM);
+	for (int i = 0; i < 50; ++i) {
+		if (!xwayland_running())
+			return;
+		struct timespec pause = { .tv_nsec = 10000000 };
+		nanosleep(&pause, NULL);
+	}
+	kill(xserver.pid, SIGKILL);
+	pid_t result;
+	do
+		result = waitpid(xserver.pid, NULL, 0);
+	while (result < 0 && errno == EINTR);
+	xserver.pid = -1;
+}
 
 static int
 open_socket(struct sockaddr_un *addr)
@@ -252,6 +291,8 @@ static void
 handle_client_destroy(struct wl_listener *listener, void *data)
 {
 	swc_xserver.client = NULL;
+	if (xserver.pid > 0)
+		xwayland_running();
 	if (xserver.initializing || xserver.finalizing) {
 		return;
 	}
@@ -318,7 +359,8 @@ xserver_initialize(void)
 	xserver.wm_fd = wm[0];
 
 	/* Start the X server */
-	switch (fork()) {
+	pid_t pid = fork();
+	switch (pid) {
 	case 0: {
 		int fds[] = {wl[1], wm[1], xserver.abstract_fd, xserver.unix_fd};
 		char strings[ARRAY_LENGTH(fds)][16];
@@ -372,6 +414,7 @@ xserver_initialize(void)
 		goto error5;
 	}
 
+	xserver.pid = pid;
 	close(wl[1]);
 	close(wm[1]);
 	/* Xwayland owns the listening sockets now. Holding a copy here keeps the
@@ -436,5 +479,6 @@ xserver_finalize(void)
 		wl_client_destroy(swc_xserver.client);
 		swc_xserver.client = NULL;
 	}
+	terminate_xwayland();
 	close_display();
 }

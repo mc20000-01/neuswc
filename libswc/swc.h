@@ -930,6 +930,21 @@ swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
                const struct swc_manager *manager);
 
 /**
+ * Marks the session active, as a VT activation event would. A re-exec keeps
+ * the VT but receives no new activation event, so it has to say so itself.
+ */
+void
+swc_activate(void);
+
+/**
+ * Stops the X server without tearing down the rest of the compositor.
+ * A compositor restart needs Xwayland to release its display sockets before
+ * the new process starts another one.
+ */
+void
+swc_xwayland_finalize(void);
+
+/**
  * Stops the compositor, releasing any used resources.
  */
 void

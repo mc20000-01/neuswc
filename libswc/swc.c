@@ -159,7 +159,7 @@ setup_compositor(void)
 	pixman_region32_fini(&pointer_region);
 }
 
-void
+EXPORT void
 swc_activate(void)
 {
 	swc.active = true;
@@ -513,6 +513,14 @@ error1:
 error0:
 	reset_runtime();
 	return false;
+}
+
+EXPORT void
+swc_xwayland_finalize(void)
+{
+#ifdef ENABLE_XWAYLAND
+	xserver_finalize();
+#endif
 }
 
 EXPORT void
