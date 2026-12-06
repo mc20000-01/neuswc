@@ -651,6 +651,13 @@ draw_view_buffer(struct wld_renderer *renderer,
 	}
 	pixman_region32_translate(&region, -buf_x, -buf_y);
 
+	if (view->opacity < 255) {
+		wld_blend_region_alpha(renderer, src, dst_x, dst_y, &region,
+		                       view->opacity);
+		pixman_region32_fini(&region);
+		return;
+	}
+
 	if (src->format != WLD_FORMAT_ARGB8888) {
 		wld_copy_region(renderer, src, dst_x, dst_y, &region);
 		pixman_region32_fini(&region);
@@ -2058,6 +2065,7 @@ compositor_create_view(struct surface *surface)
 	view->parent = NULL;
 	view->buffer_offset_x = 0;
 	view->buffer_offset_y = 0;
+	view->opacity = 255;
 	view->visible = false;
 	view->always_top = false;
 	view->stack_layer = STACK_LAYER_NORMAL;
@@ -2411,13 +2419,17 @@ calculate_damage(void)
 
 		/* Add the surface's opaque region, in global coordinates, to the
 		 * accumulated opaque region. Many clients declare none at all. */
-		bool bar_opaque = view->decor.titlebar.enabled && view->base.buffer;
+		/* A faded view shows what is below it, so it cannot count as
+		 * covering that region when the scene is repainted. */
+		bool bar_opaque = view->opacity == 255 &&
+		    view->decor.titlebar.enabled && view->base.buffer;
 		/* An XRGB buffer has no alpha, and is drawn without blending
 		 * whatever the client declared: what it covers is covered. */
 		bool buffer_opaque = view->base.buffer &&
 		    view->base.buffer->format == WLD_FORMAT_XRGB8888;
-		if (bar_opaque || buffer_opaque ||
-		    pixman_region32_not_empty(&view->surface->state.opaque)) {
+		if (view->opacity == 255 &&
+		    (bar_opaque || buffer_opaque ||
+		     pixman_region32_not_empty(&view->surface->state.opaque))) {
 			pixman_region32_copy(&surface_opaque, &view->surface->state.opaque);
 			pixman_region32_translate(&surface_opaque,
 			                          geom->x - view->buffer_offset_x,

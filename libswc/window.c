@@ -369,6 +369,24 @@ swc_window_set_pinned(struct swc_window *base, bool pinned)
 }
 
 EXPORT void
+swc_window_set_opacity(struct swc_window *base, float opacity)
+{
+	struct window *window = INTERNAL(base);
+
+	if (!window)
+		return;
+	if (opacity < 0.0f)
+		opacity = 0.0f;
+	if (opacity > 1.0f)
+		opacity = 1.0f;
+	if (window->opacity == opacity)
+		return;
+	window->opacity = opacity;
+	window->view->opacity = (uint8_t)(opacity * 255.0f + 0.5f);
+	compositor_damage_all();
+}
+
+EXPORT void
 swc_window_set_stacked(struct swc_window *base)
 {
 	struct window *window = INTERNAL(base);
@@ -706,6 +724,8 @@ window_initialize(struct window *window, const struct window_impl *impl,
 	window->base.min_height = 0;
 	window->base.max_width = 0;
 	window->base.max_height = 0;
+	window->opacity = 1.0f;
+	window->view->opacity = 255;
 	window->managed = false;
 	window->minimized = false;
 	window->raise_on_click = true;

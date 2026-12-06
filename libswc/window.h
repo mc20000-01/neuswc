@@ -59,6 +59,8 @@ struct window {
 	bool resizable;
 	/* Kept above other windows, fullscreen ones included. */
 	bool pinned;
+	/* 0 invisible through 1 opaque, applied to the window content. */
+	float opacity;
 	unsigned mode;
 	/* The numbered workspace the window manager placed this window on, or
 	 * zero when it does not use numbered workspaces. swc never acts on it;

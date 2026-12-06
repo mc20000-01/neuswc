@@ -76,6 +76,9 @@ struct compositor_view {
 	int32_t buffer_offset_x;
 	int32_t buffer_offset_y;
 
+	/* Content opacity, 0 invisible through 255 opaque. */
+	uint8_t opacity;
+
 	/* Whether or not the view is visible (mapped). */
 	bool visible;
 

@@ -422,6 +422,13 @@ void
 swc_window_set_pinned(struct swc_window *window, bool pinned);
 
 /**
+ * Fade the window's content. The value is clamped to 0 (invisible) through
+ * 1 (opaque). Borders keep their own colours; a client's own alpha is kept.
+ */
+void
+swc_window_set_opacity(struct swc_window *window, float opacity);
+
+/**
  * Request that the specified window close.
  */
 void

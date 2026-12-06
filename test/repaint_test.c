@@ -62,6 +62,7 @@ static struct compositor_view *add(unsigned i, bool window, struct swc_rectangle
 	v->base.geometry = g;
 	v->base.buffer = v->buffer = b;
 	v->buffer_offset_x = ox; v->buffer_offset_y = oy;
+	v->opacity = 255;
 	v->visible = true;
 	v->decor.hover_button = v->decor.pressed_button = -1;
 	pixman_region32_init(&v->clip);
@@ -121,6 +122,10 @@ int main(void)
 	struct compositor_view *d = add(3, true, (struct swc_rectangle){15, 25, 100, 80},
 	    buffer(100, 80, WLD_FORMAT_XRGB8888, 0xff00ffff), 0, 0);
 	d->visible = false;
+	/* Half opacity over the wallpaper, on its own. */
+	struct compositor_view *e = add(5, true, (struct swc_rectangle){90, 30, 10, 10},
+	    buffer(10, 10, WLD_FORMAT_XRGB8888, 0xff00ff00), 0, 0);
+	e->opacity = 128;
 	struct compositor_view *v;
 	wl_list_for_each(v, &compositor.views, link) update_extents(v);
 
@@ -153,6 +158,11 @@ int main(void)
 	assert(pixel(frame, 70, 50) == 0xff080888);  /* the rest is blended */
 	assert(pixel(frame, 48, 47) == 0xff000080);  /* shadow margin belongs to the buffer */
 	assert(pixel(frame, 5, 5) == wallpaper);     /* hidden view */
+	uint32_t faded = pixel(frame, 85, 15);
+	assert(((faded >> 8) & 0xff) > 100 &&     /* half-opacity content sits */
+	       ((faded >> 8) & 0xff) < 180 &&     /* between green and the */
+	       ((faded >> 16) & 0xff) < 40 &&     /* grey wallpaper */
+	       (faded & 0xff) < 40);
 
 	/* A capture draws the same scene from scratch; it must match. */
 	assert(wld_set_target_buffer(backend.renderer, capture));
@@ -186,6 +196,6 @@ int main(void)
 	assert(view_at(28, 50) == NULL);           /* border takes no input */
 	assert(view_at(12, 22) == NULL);           /* hidden view */
 
-	puts("repaint: clipping, borders, titlebars, blending, damage, capture and hit testing passed");
+	puts("repaint: clipping, borders, titlebars, blending, opacity, damage, capture and hit testing passed");
 	return 0;
 }
