@@ -514,7 +514,10 @@ decor_repaint(struct wld_renderer *renderer,
 	if (!decor_parts_complete(view) &&
 	    pixman_region32_not_empty(&decor_region)) {
 		pixman_region32_translate(&decor_region, -target_geom->x, -target_geom->y);
-		wld_fill_region(renderer, view->decor.color, &decor_region);
+		if ((view->decor.color >> 24) == 0xff)
+			wld_fill_region(renderer, view->decor.color, &decor_region);
+		else
+			wld_fill_region_blended(renderer, view->decor.color, &decor_region);
 		pixman_region32_translate(&decor_region, target_geom->x, target_geom->y);
 	}
 	pixman_region32_fini(&decor_region);

@@ -590,7 +590,10 @@ fill_border(struct wld_renderer *renderer, const struct swc_rectangle *target_ge
 		pixman_region32_fini(&hole);
 		if (pixman_region32_not_empty(&ring)) {
 			pixman_region32_translate(&ring, -target_geom->x, -target_geom->y);
-			wld_fill_region(renderer, view->border.outcolor, &ring);
+			if ((view->border.outcolor >> 24) == 0xff)
+				wld_fill_region(renderer, view->border.outcolor, &ring);
+			else
+				wld_fill_region_blended(renderer, view->border.outcolor, &ring);
 		}
 	}
 	if (in) {
@@ -602,7 +605,10 @@ fill_border(struct wld_renderer *renderer, const struct swc_rectangle *target_ge
 		pixman_region32_fini(&hole);
 		if (pixman_region32_not_empty(&ring)) {
 			pixman_region32_translate(&ring, -target_geom->x, -target_geom->y);
-			wld_fill_region(renderer, view->border.incolor, &ring);
+			if ((view->border.incolor >> 24) == 0xff)
+				wld_fill_region(renderer, view->border.incolor, &ring);
+			else
+				wld_fill_region_blended(renderer, view->border.incolor, &ring);
 		}
 	}
 	pixman_region32_fini(&ring);
@@ -1207,9 +1213,16 @@ fill_ring(struct wld_renderer *renderer, uint32_t color,
 	if (bt <= 0 || bw <= 2 * bt || bh <= 2 * bt)
 		return;
 
+	if ((color >> 24) != 0xff) {
+		wld_fill_rectangle_blended(renderer, color, bx, by, bw, bt);
+		wld_fill_rectangle_blended(renderer, color, bx, by + bh - bt, bw, bt);
+		wld_fill_rectangle_blended(renderer, color, bx + bt, by + bt, bt, bh - 2 * bt);
+		wld_fill_rectangle_blended(renderer, color, bx + bw - bt, by + bt, bt, bh - 2 * bt);
+		return;
+	}
 	wld_fill_rectangle(renderer, color, bx, by, bw, bt);
 	wld_fill_rectangle(renderer, color, bx, by + bh - bt, bw, bt);
-	wld_fill_rectangle(renderer, color, bx, by + bt, bt, bh - 2 * bt);
+	wld_fill_rectangle(renderer, color, bx + bt, by + bt, bt, bh - 2 * bt);
 	wld_fill_rectangle(renderer, color, bx + bw - bt, by + bt, bt, bh - 2 * bt);
 }
 

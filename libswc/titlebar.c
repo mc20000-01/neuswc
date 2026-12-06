@@ -222,21 +222,30 @@ paint_buffer(struct compositor_view *view, uint32_t width, uint32_t height,
 	 * on every frame.
 	 */
 	uint32_t alloc_width = width <= UINT32_MAX - 255 ? (width + 255) & ~255U : width;
+	bool translucent = (view->decor.color >> 24) != 0xff;
+	uint32_t format = translucent ? WLD_FORMAT_ARGB8888 : WLD_FORMAT_XRGB8888;
 
 	if (!bar_renderer && !(bar_renderer = wld_create_renderer(swc.backend->context)))
 		return paint_failed("no renderer");
 	if (view->decor.bar_buffer && (view->decor.bar_buffer->width < width ||
-	    view->decor.bar_buffer->height != height)) titlebar_finish(view);
+	    view->decor.bar_buffer->height != height ||
+	    view->decor.bar_buffer->format != format)) titlebar_finish(view);
 	if (!view->decor.bar_buffer)
 		view->decor.bar_buffer = wld_create_buffer(swc.backend->context, alloc_width, height,
-		                                          WLD_FORMAT_XRGB8888, 0);
+		                                          format, 0);
 	if (!view->decor.bar_buffer) return paint_failed("no buffer");
 	if (view->decor.bar_width != width) view->decor.bar_dirty = true;
 	if (!view->decor.bar_dirty) return true;
 	if (!wld_set_target_buffer(bar_renderer, view->decor.bar_buffer))
 		return paint_failed("buffer is not a render target");
 	*retargeted = true;
-	wld_fill_rectangle(bar_renderer, view->decor.color, 0, 0, width, height);
+	if (translucent) {
+		wld_fill_rectangle(bar_renderer, 0x00000000, 0, 0, width, height);
+		wld_fill_rectangle_blended(bar_renderer, view->decor.color, 0, 0, width,
+		                           height);
+	} else {
+		wld_fill_rectangle(bar_renderer, view->decor.color, 0, 0, width, height);
+	}
 
 	const struct swc_decor_text *text = &view->decor.text;
 	struct bar_layout layout = bar_layout(view);
@@ -282,7 +291,6 @@ paint_buffer(struct compositor_view *view, uint32_t width, uint32_t height,
 			                 bar->fullscreen_color;
 			if (pressed) color = mix_color(color, 0xff000000, 50);
 			else if (hover) color = mix_color(color, 0xffffffff, 25);
-			wld_fill_rectangle(bar_renderer, view->decor.color, x, 0, bw, height);
 			int diameter = MIN(12, MIN(bw, (int)height) - 6);
 			int cx = x + (bw - diameter) / 2, cy = ((int)height - diameter) / 2;
 			circle_button(bar_renderer, cx, cy, diameter, color, view->decor.color);
@@ -291,12 +299,11 @@ paint_buffer(struct compositor_view *view, uint32_t width, uint32_t height,
 				            cx, cy, diameter);
 			continue;
 		}
-		uint32_t color = view->decor.color;
 		if (hover || held) {
-			color = pressed ? bar->pressed_color : bar->hover_color;
+			uint32_t color = pressed ? bar->pressed_color : bar->hover_color;
 			if (!color) color = mix_color(view->decor.color, text->color, pressed ? 64 : 32);
+			wld_fill_rectangle(bar_renderer, color, x, 0, bw, height);
 		}
-		wld_fill_rectangle(bar_renderer, color, x, 0, bw, height);
 		int size = MIN(10, MIN(bw, height) / 2);
 		button_icon(bar_renderer, view->decor.titlebar.buttons[i], text->color,
 		            x + (bw - size) / 2, (height - size) / 2, size);
@@ -329,10 +336,18 @@ titlebar_repaint(struct wld_renderer *renderer, const struct swc_rectangle *targ
 		}
 		if (painted) {
 			pixman_region32_translate(&region, -r.x, -r.y);
-			wld_copy_region(renderer, view->decor.bar_buffer, r.x - target->x, r.y - target->y, &region);
+			if ((view->decor.color >> 24) == 0xff)
+				wld_copy_region(renderer, view->decor.bar_buffer,
+				                r.x - target->x, r.y - target->y, &region);
+			else
+				wld_blend_region(renderer, view->decor.bar_buffer,
+				                 r.x - target->x, r.y - target->y, &region);
 		} else {
 			pixman_region32_translate(&region, -target->x, -target->y);
-			wld_fill_region(renderer, view->decor.color, &region);
+			if ((view->decor.color >> 24) == 0xff)
+				wld_fill_region(renderer, view->decor.color, &region);
+			else
+				wld_fill_region_blended(renderer, view->decor.color, &region);
 		}
 	}
 	pixman_region32_fini(&region);
