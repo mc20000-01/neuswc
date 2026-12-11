@@ -82,8 +82,9 @@ static const enum swc_cursor_kind shape_to_kind[] = {
 	[WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALL_RESIZE] = SWC_CURSOR_ALL_RESIZE,
 };
 
-/* Whether this device drives the pointer. Tablet devices are accepted so that
- * a client binding the manager does not fail, but swc has no tablet input, so
+/* Whether this device drives the pointer. Tablet tools are accepted so that a
+ * client binding the manager does not fail, but a tool has its own cursor
+ * surface and swc leaves the pointer cursor alone while a pen is in use, so
  * nothing can ever reach their set_shape. */
 struct cursor_shape_device {
 	struct wl_resource *pointer;

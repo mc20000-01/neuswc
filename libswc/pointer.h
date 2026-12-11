@@ -30,6 +30,8 @@
 #include <pixman.h>
 #include <wayland-server.h>
 
+struct surface;
+
 struct button {
 	struct press press;
 	struct pointer_handler *handler;
@@ -99,6 +101,14 @@ void
 pointer_set_shape(struct pointer *pointer, enum swc_cursor_kind kind);
 void
 pointer_clear_shape(struct pointer *pointer);
+/* A tablet tool cursor is a client surface that owns the pointer image while
+ * its tool is in proximity. Only the tool that set it can clear it again. */
+void
+pointer_set_tool_cursor(struct pointer *pointer, struct wl_resource *owner,
+                        struct surface *surface, int32_t hotspot_x,
+                        int32_t hotspot_y);
+void
+pointer_clear_tool_cursor(struct pointer *pointer, struct wl_resource *owner);
 /* Restore a lock-release hint without dispatching physical motion or focus. */
 void
 pointer_warp(struct pointer *pointer, wl_fixed_t x, wl_fixed_t y);

@@ -223,6 +223,12 @@ compositor_render_to_shm(struct screen *screen);
 
 void
 raise_window(struct compositor_view *view);
+
+/* Raise the window under a direct touch or pen contact, honouring the
+ * window's raise-on-click setting. Input devices that are not a mouse use
+ * this so that tapping a stacked window brings it forward. */
+void
+raise_window_from_click(struct compositor_view *view);
 void
 raise_window_top(struct compositor_view *view);
 

@@ -37,7 +37,9 @@
 #include "relative_pointer.h"
 #include "screen.h"
 #include "surface.h"
+#include "tablet.h"
 #include "text_input.h"
+#include "touch.h"
 #include "util.h"
 
 #include <dirent.h>
@@ -61,11 +63,21 @@
 #define NETLINK_MASK 4
 #endif
 
+struct seat_device {
+	struct wl_list link;
+	struct libinput_device *device;
+	uint32_t capabilities;
+};
+
 struct seat {
 	struct swc_seat base;
 
 	char *name;
 	uint32_t capabilities;
+	/* The capabilities currently provided by each input device, so that
+	 * unplugging a touch screen removes the touch capability instead of
+	 * leaving clients with an interface that can never deliver events. */
+	struct wl_list devices;
 
 	struct libinput *libinput;
 	struct wl_event_source *libinput_source;
@@ -78,6 +90,7 @@ struct seat {
 
 	struct wl_listener keyboard_focus_listener;
 	struct pointer pointer;
+	struct touch touch;
 	struct wl_listener data_device_listener;
 	struct wl_listener primary_selection_listener;
 
@@ -195,7 +208,12 @@ get_keyboard(struct wl_client *client, struct wl_resource *resource,
 static void
 get_touch(struct wl_client *client, struct wl_resource *resource, uint32_t id)
 {
-	/* XXX: Implement */
+	struct seat *seat = wl_resource_get_user_data(resource);
+
+	if (!touch_bind(&seat->touch, client,
+	                wl_resource_get_version(resource), id)) {
+		wl_resource_post_no_memory(resource);
+	}
 }
 
 static const struct wl_seat_interface seat_impl = {
@@ -228,17 +246,53 @@ bind_seat(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 }
 
 static void
-update_capabilities(struct seat *seat, uint32_t capabilities)
+update_capabilities(struct seat *seat)
 {
 	struct wl_resource *resource;
+	struct seat_device *device;
+	uint32_t capabilities = 0;
 
-	if (!(~seat->capabilities & capabilities)) {
+	wl_list_for_each(device, &seat->devices, link)
+	    capabilities |= device->capabilities;
+
+	if (capabilities == seat->capabilities) {
 		return;
 	}
 
-	seat->capabilities |= capabilities;
+	seat->capabilities = capabilities;
 	wl_list_for_each(resource, &seat->resources, link)
 	    wl_seat_send_capabilities(resource, seat->capabilities);
+}
+
+static void
+add_device(struct seat *seat, struct libinput_device *libinput_device,
+           uint32_t capabilities)
+{
+	struct seat_device *device;
+
+	device = calloc(1, sizeof(*device));
+	if (!device) {
+		WARNING("Could not track input device capabilities\n");
+		return;
+	}
+	device->device = libinput_device;
+	device->capabilities = capabilities;
+	wl_list_insert(&seat->devices, &device->link);
+}
+
+static void
+remove_device(struct seat *seat, struct libinput_device *libinput_device)
+{
+	struct seat_device *device;
+
+	wl_list_for_each(device, &seat->devices, link)
+	{
+		if (device->device == libinput_device) {
+			wl_list_remove(&device->link);
+			free(device);
+			break;
+		}
+	}
 }
 
 static int
@@ -269,12 +323,36 @@ device_capabilities(struct libinput_device *device)
 	if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_POINTER)) {
 		capabilities |= WL_SEAT_CAPABILITY_POINTER;
 	}
-	/* TODO: Add touch device support
-	 * if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TOUCH))
-	 * 	capabilities |= WL_SEAT_CAPABILITY_TOUCH;
-	 */
+	if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TOUCH)) {
+		capabilities |= WL_SEAT_CAPABILITY_TOUCH;
+	}
 
 	return capabilities;
+}
+
+struct screen *
+seat_screen_for_device(struct libinput_device *device)
+{
+	const char *name = libinput_device_get_output_name(device);
+	struct screen *screen;
+
+	if (name) {
+		wl_list_for_each(screen, &swc.screens, link)
+		{
+			const char *screen_name =
+			    swc_screen_get_name(&screen->base);
+
+			if (screen_name && strcmp(screen_name, name) == 0) {
+				return screen;
+			}
+		}
+	}
+
+	if (wl_list_empty(&swc.screens)) {
+		return NULL;
+	}
+
+	return wl_container_of(swc.screens.next, screen, link);
 }
 
 static int
@@ -288,9 +366,11 @@ handle_libinput_data(int fd, uint32_t mask, void *data)
 	union {
 		struct libinput_event_keyboard *k;
 		struct libinput_event_pointer *p;
+		struct libinput_event_touch *t;
 	} event;
 	wl_fixed_t x, y, value;
 	uint32_t time, key, state;
+	int32_t slot;
 	enum wl_pointer_axis_source source;
 	int value120;
 
@@ -311,6 +391,19 @@ handle_libinput_data(int fd, uint32_t mask, void *data)
 		case LIBINPUT_EVENT_POINTER_SCROLL_WHEEL:
 		case LIBINPUT_EVENT_POINTER_SCROLL_FINGER:
 		case LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS:
+		case LIBINPUT_EVENT_TOUCH_DOWN:
+		case LIBINPUT_EVENT_TOUCH_MOTION:
+		case LIBINPUT_EVENT_TOUCH_UP:
+		case LIBINPUT_EVENT_TOUCH_CANCEL:
+		case LIBINPUT_EVENT_TABLET_TOOL_PROXIMITY:
+		case LIBINPUT_EVENT_TABLET_TOOL_AXIS:
+		case LIBINPUT_EVENT_TABLET_TOOL_TIP:
+		case LIBINPUT_EVENT_TABLET_TOOL_BUTTON:
+		case LIBINPUT_EVENT_TABLET_PAD_BUTTON:
+		case LIBINPUT_EVENT_TABLET_PAD_KEY:
+		case LIBINPUT_EVENT_TABLET_PAD_RING:
+		case LIBINPUT_EVENT_TABLET_PAD_STRIP:
+		case LIBINPUT_EVENT_TABLET_PAD_DIAL:
 			idle_notify_activity();
 			break;
 		default:
@@ -320,10 +413,78 @@ handle_libinput_data(int fd, uint32_t mask, void *data)
 		switch (libinput_event_get_type(generic_event)) {
 		case LIBINPUT_EVENT_DEVICE_ADDED:
 			device = libinput_event_get_device(generic_event);
-			update_capabilities(seat, device_capabilities(device));
+			add_device(seat, device, device_capabilities(device));
+			update_capabilities(seat);
+			tablet_handle_device_added(device);
 			if (swc.manager->new_device) {
 				swc.manager->new_device(device);
 			}
+			break;
+		case LIBINPUT_EVENT_DEVICE_REMOVED:
+			device = libinput_event_get_device(generic_event);
+			remove_device(seat, device);
+			update_capabilities(seat);
+			tablet_handle_device_removed(device);
+			break;
+		case LIBINPUT_EVENT_TOUCH_DOWN:
+			screen = seat_screen_for_device(
+			    libinput_event_get_device(generic_event));
+			if (!screen) {
+				break;
+			}
+			rect = &screen->base.geometry;
+			event.t = libinput_event_get_touch_event(generic_event);
+			time = 			libinput_event_touch_get_time(event.t);
+			slot = libinput_event_touch_get_seat_slot(event.t);
+			x = wl_fixed_from_double(libinput_event_touch_get_x_transformed(
+			        event.t, rect->width)) +
+			    wl_fixed_from_int(rect->x);
+			y = wl_fixed_from_double(libinput_event_touch_get_y_transformed(
+			        event.t, rect->height)) +
+			    wl_fixed_from_int(rect->y);
+			touch_handle_down(&seat->touch, time, slot, x, y);
+			break;
+		case LIBINPUT_EVENT_TOUCH_MOTION:
+			screen = seat_screen_for_device(
+			    libinput_event_get_device(generic_event));
+			if (!screen) {
+				break;
+			}
+			rect = &screen->base.geometry;
+			event.t = libinput_event_get_touch_event(generic_event);
+			time = 			libinput_event_touch_get_time(event.t);
+			slot = libinput_event_touch_get_seat_slot(event.t);
+			x = wl_fixed_from_double(libinput_event_touch_get_x_transformed(
+			        event.t, rect->width)) +
+			    wl_fixed_from_int(rect->x);
+			y = wl_fixed_from_double(libinput_event_touch_get_y_transformed(
+			        event.t, rect->height)) +
+			    wl_fixed_from_int(rect->y);
+			touch_handle_motion(&seat->touch, time, slot, x, y);
+			break;
+		case LIBINPUT_EVENT_TOUCH_UP:
+			event.t = libinput_event_get_touch_event(generic_event);
+			touch_handle_up(&seat->touch,
+			                libinput_event_touch_get_time(event.t),
+			                libinput_event_touch_get_seat_slot(event.t));
+			break;
+		case LIBINPUT_EVENT_TOUCH_CANCEL:
+			touch_handle_cancel(&seat->touch);
+			break;
+		case LIBINPUT_EVENT_TOUCH_FRAME:
+			touch_handle_frame(&seat->touch);
+			break;
+		case LIBINPUT_EVENT_TABLET_TOOL_PROXIMITY:
+		case LIBINPUT_EVENT_TABLET_TOOL_AXIS:
+		case LIBINPUT_EVENT_TABLET_TOOL_TIP:
+		case LIBINPUT_EVENT_TABLET_TOOL_BUTTON:
+			tablet_handle_tool_event(generic_event);
+			break;
+		case LIBINPUT_EVENT_TABLET_PAD_BUTTON:
+		case LIBINPUT_EVENT_TABLET_PAD_RING:
+		case LIBINPUT_EVENT_TABLET_PAD_STRIP:
+		case LIBINPUT_EVENT_TABLET_PAD_DIAL:
+			tablet_handle_pad_event(generic_event);
 			break;
 		case LIBINPUT_EVENT_KEYBOARD_KEY:
 			event.k = libinput_event_get_keyboard_event(generic_event);
@@ -348,7 +509,11 @@ handle_libinput_data(int fd, uint32_t mask, void *data)
 			pointer_handle_frame(&seat->pointer);
 			break;
 		case LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE:
-			screen = wl_container_of(swc.screens.next, screen, link);
+			screen = seat_screen_for_device(
+			    libinput_event_get_device(generic_event));
+			if (!screen) {
+				break;
+			}
 			rect = &screen->base.geometry;
 			event.p = libinput_event_get_pointer_event(generic_event);
 			time = libinput_event_pointer_get_time(event.p);
@@ -516,6 +681,7 @@ seat_create(struct wl_display *display, const char *seat_name)
 	}
 	seat->capabilities = 0;
 	wl_list_init(&seat->resources);
+	wl_list_init(&seat->devices);
 
 	seat->swc_listener.notify = &handle_swc_event;
 	wl_signal_add(&swc.event_signal, &seat->swc_listener);
@@ -553,6 +719,18 @@ seat_create(struct wl_display *display, const char *seat_name)
 	}
 	seat->base.pointer = &seat->pointer;
 
+	if (!tablet_initialize(display, &seat->pointer)) {
+		ERROR("Could not initialize tablet manager\n");
+		pointer_finalize(&seat->pointer);
+		goto error5;
+	}
+	if (!touch_initialize(&seat->touch, &seat->pointer)) {
+		ERROR("Could not initialize touch\n");
+		tablet_finalize();
+		pointer_finalize(&seat->pointer);
+		goto error5;
+	}
+
 	if (!initialize_libinput(seat)) {
 		goto error6;
 	}
@@ -560,6 +738,8 @@ seat_create(struct wl_display *display, const char *seat_name)
 	return &seat->base;
 
 error6:
+	tablet_finalize();
+	touch_finalize(&seat->touch);
 	pointer_finalize(&seat->pointer);
 error5:
 	keyboard_destroy(seat->base.keyboard);
@@ -581,6 +761,13 @@ void
 seat_destroy(struct swc_seat *seat_base)
 {
 	struct seat *seat = wl_container_of(seat_base, seat, base);
+	struct seat_device *device, *device_tmp;
+
+	wl_list_for_each_safe(device, device_tmp, &seat->devices, link)
+	{
+		wl_list_remove(&device->link);
+		free(device);
+	}
 
 	wl_event_source_remove(seat->libinput_source);
 	libinput_unref(seat->libinput);
@@ -588,6 +775,8 @@ seat_destroy(struct swc_seat *seat_base)
 	udev_unref(seat->udev);
 #endif
 
+	tablet_finalize();
+	touch_finalize(&seat->touch);
 	pointer_finalize(&seat->pointer);
 	keyboard_destroy(seat->base.keyboard);
 	primary_selection_device_destroy(seat->base.primary_selection);

@@ -53,7 +53,7 @@ libswc_src = files(
   'xdg_output.c',
   'xdg_shell.c',
 
-  input_backend == 'libinput' ? 'seat.c' : [],
+  input_backend == 'libinput' ? ['seat.c', 'touch.c', 'tablet.c'] : [],
   input_backend == 'wscons' ? 'seat-ws.c' : [],
 
   xwayland.found() ? ['xserver.c', 'xwm.c', 'xselection.c'] : [],  

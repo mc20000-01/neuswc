@@ -12,3 +12,17 @@ foreach name : ['overview_render', 'input_mode', 'repaint', 'selection', 'keyboa
   )
   test(name, program, timeout: 10)
 endforeach
+
+if input_backend == 'libinput'
+  foreach name : ['touch_tablet_focus', 'pad_events']
+    program = executable(name + '_test',
+      [name + '_test.c'] + protos['tablet-v2'],
+      dependencies: requires + requires_private,
+      include_directories: include_directories('../libswc', '../protocol'),
+      c_args: ['-ffunction-sections', '-fdata-sections'],
+      link_args: ['-Wl,--gc-sections', '-lm'],
+      override_options: ['b_ndebug=false'],
+    )
+    test(name, program, timeout: 10)
+  endforeach
+endif

@@ -48,6 +48,8 @@
 
 static enum swc_cursor_kind cursor_override = SWC_CURSOR_DEFAULT;
 static enum swc_cursor_mode cursor_mode = SWC_CURSOR_MODE_CLIENT;
+/* The tool resource whose set_cursor currently owns the pointer image. */
+static struct wl_resource *tool_cursor_owner;
 
 /*
  * A shape the focused client asked for through cursor-shape-v1. It behaves
@@ -310,6 +312,7 @@ handle_cursor_surface_destroy(struct wl_listener *listener, void *data)
 	 * before attaching a replacement, so it cannot see our desktop pixels. */
 	surface_set_view(pointer->cursor.surface, NULL);
 	pointer->cursor.surface = NULL;
+	tool_cursor_owner = NULL;
 	wl_list_remove(&pointer->cursor.destroy_listener.link);
 	wl_list_init(&pointer->cursor.destroy_listener.link);
 	pointer_set_cursor(pointer, cursor_left_ptr);
@@ -462,6 +465,7 @@ update_cursor(struct pointer *pointer)
 static void
 drop_client_cursor_surface(struct pointer *pointer)
 {
+	tool_cursor_owner = NULL;
 	if (!pointer || !pointer->cursor.surface) {
 		return;
 	}
@@ -936,6 +940,81 @@ pointer_set_region(struct pointer *pointer, pixman_region32_t *region)
 	clip_position(pointer, pointer->x, pointer->y);
 }
 
+/*
+ * Replace the pointer image with a client surface. Both wl_pointer.set_cursor
+ * and zwp_tablet_tool_v2.set_cursor go through here; the caller has already
+ * checked the serial and assigned the surface role.
+ */
+static void
+apply_cursor_surface(struct pointer *pointer, struct surface *surface,
+                     int32_t hotspot_x, int32_t hotspot_y)
+{
+	if (surface && surface == pointer->cursor.surface) {
+		/* A client may select the same cursor on every motion event. Its
+		 * pixels change on surface commit, not on set_cursor. */
+		pointer->cursor.hotspot.x = hotspot_x;
+		pointer->cursor.hotspot.y = hotspot_y;
+		update_cursor(pointer);
+		return;
+	}
+	if (!surface && !pointer->cursor.surface && !pointer->cursor.view.buffer)
+		return;
+
+	if (pointer->cursor.surface) {
+		surface_set_view(pointer->cursor.surface, NULL);
+		wl_list_remove(&pointer->cursor.destroy_listener.link);
+	}
+
+	pointer->cursor.surface = surface;
+	pointer->cursor.hotspot.x = hotspot_x;
+	pointer->cursor.hotspot.y = hotspot_y;
+
+	if (surface) {
+		/* Restore position/hotspot before attaching a visible cursor image. */
+		update_cursor(pointer);
+		surface_set_view(surface, &pointer->cursor.view);
+		wl_signal_add(&surface->signal.destroy, &pointer->cursor.destroy_listener);
+	} else {
+		/*
+		 * A null surface means hide the pointer. Dropping the surface alone
+		 * leaves the compositor's own cursor attached to the view, so the
+		 * client ends up drawing its cursor underneath ours.
+		 */
+		view_attach(&pointer->cursor.view, NULL);
+	}
+}
+
+void
+pointer_set_tool_cursor(struct pointer *pointer, struct wl_resource *owner,
+                        struct surface *surface, int32_t hotspot_x,
+                        int32_t hotspot_y)
+{
+	if (!pointer) {
+		return;
+	}
+
+	/* If forcing compositor cursor, ignore client cursor surfaces. */
+	if (cursor_mode == SWC_CURSOR_MODE_COMPOSITOR ||
+	    cursor_override != SWC_CURSOR_DEFAULT) {
+		return;
+	}
+
+	tool_cursor_owner = owner;
+	apply_cursor_surface(pointer, surface, hotspot_x, hotspot_y);
+}
+
+void
+pointer_clear_tool_cursor(struct pointer *pointer, struct wl_resource *owner)
+{
+	if (!pointer || !tool_cursor_owner || tool_cursor_owner != owner) {
+		return;
+	}
+
+	tool_cursor_owner = NULL;
+	drop_client_cursor_surface(pointer);
+	pointer_set_cursor(pointer, cursor_left_ptr);
+}
+
 static void
 set_cursor(struct wl_client *client, struct wl_resource *resource,
            uint32_t serial, struct wl_resource *surface_resource,
@@ -960,41 +1039,10 @@ set_cursor(struct wl_client *client, struct wl_resource *resource,
 		wl_resource_post_error(resource, WL_POINTER_ERROR_ROLE, "surface already has another role");
 		return;
 	}
-	if (surface && surface == pointer->cursor.surface) {
-		/* A client may select the same cursor on every motion event. Its
-		 * pixels change on surface commit, not on set_cursor. */
-		pointer->cursor.hotspot.x = hotspot_x;
-		pointer->cursor.hotspot.y = hotspot_y;
-		update_cursor(pointer);
-		return;
-	}
-	if (!surface && !pointer->cursor.surface && !pointer->cursor.view.buffer)
-		return;
 
-	if (pointer->cursor.surface) {
-		surface_set_view(pointer->cursor.surface, NULL);
-		wl_list_remove(&pointer->cursor.destroy_listener.link);
-	}
-
-	surface =
-	    surface_resource ? wl_resource_get_user_data(surface_resource) : NULL;
-	pointer->cursor.surface = surface;
-	pointer->cursor.hotspot.x = hotspot_x;
-	pointer->cursor.hotspot.y = hotspot_y;
-
-	if (surface) {
-		/* Restore position/hotspot before attaching a visible cursor image. */
-		update_cursor(pointer);
-		surface_set_view(surface, &pointer->cursor.view);
-		wl_signal_add(&surface->signal.destroy, &pointer->cursor.destroy_listener);
-	} else {
-		/*
-		 * A null surface means hide the pointer. Dropping the surface alone
-		 * leaves the compositor's own cursor attached to the view, so the
-		 * client ends up drawing its cursor underneath ours.
-		 */
-		view_attach(&pointer->cursor.view, NULL);
-	}
+	/* A normal pointer cursor replaces one a tablet tool had installed. */
+	tool_cursor_owner = NULL;
+	apply_cursor_surface(pointer, surface, hotspot_x, hotspot_y);
 }
 
 static const struct wl_pointer_interface pointer_impl = {

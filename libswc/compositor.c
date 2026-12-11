@@ -1812,7 +1812,7 @@ window_view(struct compositor_view *view)
 	return (view && view->window) ? view : NULL;
 }
 
-static void
+void
 raise_window_from_click(struct compositor_view *view)
 {
 	struct compositor_view *window = window_view(view);

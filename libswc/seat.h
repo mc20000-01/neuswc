@@ -25,6 +25,8 @@
 #define SWC_SEAT_H
 
 struct wl_display;
+struct libinput_device;
+struct screen;
 
 struct swc_seat {
 	struct pointer *pointer;
@@ -37,5 +39,10 @@ struct swc_seat *
 seat_create(struct wl_display *display, const char *name);
 void
 seat_destroy(struct swc_seat *seat);
+
+/* The screen an absolute input device is attached to: the output libinput
+ * names for it, or the first screen when it names none. */
+struct screen *
+seat_screen_for_device(struct libinput_device *device);
 
 #endif
