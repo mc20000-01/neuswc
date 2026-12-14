@@ -50,6 +50,14 @@ int main(void)
 	assert(keys.key(&kb,0,&k,1));
 	assert(!input_mode_active() && key_calls==1);
 	assert(keys.key(&kb,0,&k,0) && key_calls==1);
+	/* A global-keyboard mode takes keys with the pointer on another monitor,
+	 * which is what the lock prompt needs. */
+	struct swc_input_mode_handler global = { .key = on_key, .global_keyboard = true };
+	p.x = wl_fixed_from_int(2000); p.y = wl_fixed_from_int(100);
+	assert(swc_input_mode_begin(&screen,&global,NULL));
+	assert(!input_mode_active());
+	assert(keys.key(&kb,0,&k,1) && key_calls==2);
+	assert(!input_mode_active() && wl_list_empty(&kb.handlers));
 	assert(swc_input_mode_begin(&screen,&h,NULL)); input_mode_cancel();
 	assert(cancels==1 && !input_mode_active());
 	input_mode_cancel(); assert(cancels==1);

@@ -64,6 +64,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -262,6 +263,82 @@ static struct {
 	uint32_t border_width;
 } overlay;
 
+/*
+ * A compositor-drawn image over one screen, for a login prompt the window
+ * manager paints itself. It is drawn after every view and layer surface, so
+ * nothing a client maps can cover it.
+ */
+static struct {
+	struct screen *screen;
+	struct wld_buffer *buffer;
+} image_overlay;
+
+static void
+image_overlay_clear(void)
+{
+	if (image_overlay.buffer)
+		wld_buffer_unreference(image_overlay.buffer);
+	image_overlay.buffer = NULL;
+	image_overlay.screen = NULL;
+}
+
+EXPORT bool
+swc_overlay_image_show(struct swc_screen *base, const uint32_t *pixels,
+                       uint32_t width, uint32_t height, uint32_t stride)
+{
+	struct screen *screen = (struct screen *)base;
+	struct wld_buffer *buffer;
+	bool ok;
+
+	image_overlay_clear();
+	if (!screen || !pixels || !width || !height ||
+	    stride < width * 4 || height > UINT32_MAX / 4)
+		return false;
+	buffer = wld_create_buffer(swc.backend->context, width, height,
+	                           WLD_FORMAT_ARGB8888, WLD_FLAG_MAP);
+	if (!buffer)
+		return false;
+	ok = wld_map(buffer);
+	if (ok) {
+		for (uint32_t y = 0; y < height; ++y)
+			memcpy((char *)buffer->map + (size_t)y * buffer->pitch,
+			       (const char *)pixels + (size_t)y * stride,
+			       (size_t)width * 4);
+		ok = wld_unmap(buffer);
+	}
+	if (!ok) {
+		wld_buffer_unreference(buffer);
+		return false;
+	}
+	image_overlay.screen = screen;
+	image_overlay.buffer = buffer;
+	compositor_damage_all();
+	return true;
+}
+
+EXPORT void
+swc_overlay_image_hide(struct swc_screen *base)
+{
+	if (image_overlay.screen != (struct screen *)base)
+		return;
+	image_overlay_clear();
+	compositor_damage_all();
+}
+
+static void
+draw_overlay_image(struct screen *screen, struct wld_renderer *renderer)
+{
+	pixman_region32_t region;
+
+	if (!image_overlay.buffer || image_overlay.screen != screen ||
+	    !(wld_capabilities(renderer, image_overlay.buffer) & WLD_CAPABILITY_READ))
+		return;
+	pixman_region32_init_rect(&region, 0, 0, image_overlay.buffer->width,
+	                          image_overlay.buffer->height);
+	wld_blend_region(renderer, image_overlay.buffer, 0, 0, &region);
+	pixman_region32_fini(&region);
+}
+
 struct swc_compositor swc_compositor = {
     .pointer_handler = &pointer_handler,
 };
@@ -272,6 +349,8 @@ handle_screen_destroy(struct wl_listener *listener, void *data)
 	struct target *target =
 	    wl_container_of(listener, target, screen_destroy_listener);
 
+	if (image_overlay.screen == target->screen)
+		image_overlay_clear();
 	if (compositor.overview_screen && screen_mask((struct screen *)compositor.overview_screen) == target->mask) {
 		input_mode_cancel();
 		swc_overview_end();
@@ -817,6 +896,7 @@ renderer_repaint(struct target *target, pixman_region32_t *damage,
 		}
 	}
 
+	draw_overlay_image(screen, swc.backend->renderer);
 	draw_overlays(swc.backend->renderer, target_geom);
 
 	uint64_t drawn = profile_render ? monotonic_us() : 0;
@@ -1348,6 +1428,7 @@ render_zoomed(struct screen *screen, struct wld_renderer *renderer, float zoom)
 				wld_blend_scaled(renderer, bar, &bdst, &barea);
 		}
 	}
+	draw_overlay_image(screen, renderer);
 }
 
 /* Return the nearest managed toplevel. Transient toplevels get their own card;
@@ -3122,6 +3203,7 @@ render_scene(struct screen *screen, struct wld_renderer *renderer,
 		 * come after views moved. Drawing bottom-up covers the same ground. */
 		paint_view(renderer, &screen->base.geometry, view, src, damage, NULL);
 	}
+	draw_overlay_image(screen, renderer);
 }
 
 struct wld_buffer *

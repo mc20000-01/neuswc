@@ -292,6 +292,8 @@ close_decor_font(struct compositor_view *view)
 	}
 	free(view->decor.font_name);
 	view->decor.font_name = NULL;
+	free(view->decor.font_fallback_name);
+	view->decor.font_fallback_name = NULL;
 }
 
 static void
@@ -454,6 +456,7 @@ decor_view_initialize(struct compositor_view *view)
 	memset(view->decor.parts, 0, sizeof(view->decor.parts));
 	view->decor.string = NULL;
 	view->decor.font_name = NULL;
+	view->decor.font_fallback_name = NULL;
 	view->decor.font = NULL;
 }
 
@@ -737,13 +740,14 @@ decor_repaint(struct wld_renderer *renderer,
 bool
 decor_view_set(struct compositor_view *view, const struct swc_decor *decor)
 {
-	const char *font_name = NULL;
+	const char *font_name = NULL, *fallback_name = NULL;
 	struct wld_font *font = NULL;
 	struct swc_decor_text text = { 0 };
 	struct swc_titlebar bar = { 0 };
 	bool keep_font = false;
 	char *owned_string = NULL;
 	char *owned_font_name = NULL;
+	char *owned_fallback_name = NULL;
 	const struct swc_decor_parts *parts = NULL;
 	uint32_t color = 0, top = 0, right = 0, bottom = 0, left = 0;
 
@@ -762,6 +766,7 @@ decor_view_set(struct compositor_view *view, const struct swc_decor *decor)
 	if (bar.count > 4) bar.count = 4;
 	if (text.enabled) {
 		font_name = text.font ? text.font : DEFAULT_DECOR_FONT;
+		fallback_name = text.fallback_font;
 	}
 
 	if (view->decor.color == color && view->decor.top == top &&
@@ -788,6 +793,7 @@ decor_view_set(struct compositor_view *view, const struct swc_decor *decor)
 	    view->decor.text.offset_x == text.offset_x &&
 	    view->decor.text.offset_y == text.offset_y &&
 	    streq(view->decor.font_name, font_name) &&
+	    streq(view->decor.font_fallback_name, fallback_name) &&
 	    decor_parts_equal(view, parts)) {
 		return true;
 	}
@@ -797,13 +803,20 @@ decor_view_set(struct compositor_view *view, const struct swc_decor *decor)
 		if (!owned_string) return false;
 	}
 
-	keep_font = streq(view->decor.font_name, font_name);
+	keep_font = streq(view->decor.font_name, font_name) &&
+	            streq(view->decor.font_fallback_name, fallback_name);
 	if (font_name && !keep_font) {
 		owned_font_name = strdup(font_name);
-		if (owned_font_name && font_context) {
+		if (fallback_name) owned_fallback_name = strdup(fallback_name);
+		if (!owned_font_name || (fallback_name && !owned_fallback_name))
+			goto error;
+		if (font_context) {
+			/* Empties the family when the caller asked for no fallback. */
+			if (fallback_name)
+				wld_font_context_set_fallback(font_context, fallback_name);
 			font = wld_font_open_name(font_context, font_name);
 		}
-		if (!owned_font_name || !font) goto error;
+		if (!font) goto error;
 	}
 
 apply:
@@ -819,11 +832,13 @@ apply:
 	view->decor.text = text;
 	view->decor.text.string = NULL;
 	view->decor.text.font = NULL;
+	view->decor.text.fallback_font = NULL;
 	close_decor_string(view);
 	view->decor.string = owned_string;
 	if (!keep_font) {
 		close_decor_font(view);
 		view->decor.font_name = owned_font_name;
+		view->decor.font_fallback_name = owned_fallback_name;
 		view->decor.font = font;
 	}
 	view->decor.damaged = true;
@@ -831,6 +846,7 @@ apply:
 error:
 	free(owned_string);
 	free(owned_font_name);
+	free(owned_fallback_name);
 	if (font) wld_font_close(font);
 	return false;
 }

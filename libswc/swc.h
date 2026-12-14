@@ -36,6 +36,7 @@ struct libinput_device;
 struct wl_display;
 struct wl_event_loop;
 struct wld_buffer;
+struct swc_screen;
 
 enum swc_wallpaper_mode {
 	SWC_WALLPAPER_FILL,
@@ -201,7 +202,23 @@ swc_overlay_set_box(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
                     uint32_t color, uint32_t border_width);
 
 /**
- * Clear the current overlay, if any.
+ * Draw a compositor-owned image over one screen.
+ *
+ * `pixels` is tightly-ordered premultiplied ARGB8888, `stride` bytes per row.
+ * The image is copied and shown above every client surface and every layer
+ * surface on that screen, scaled to nothing: it is drawn at the screen's
+ * origin and clipped to it, so pass an image of the screen's size. This is for
+ * a login or lock screen the compositor draws itself, without a helper client.
+ * Passing NULL, or calling the hide function, removes it again.
+ */
+bool
+swc_overlay_image_show(struct swc_screen *screen, const uint32_t *pixels,
+                       uint32_t width, uint32_t height, uint32_t stride);
+void
+swc_overlay_image_hide(struct swc_screen *screen);
+
+/**
+ * Clear the current overlay box, if any.
  */
 void
 swc_overlay_clear(void);
@@ -623,6 +640,10 @@ enum swc_decor_align {
  *
  * the font field accepts some fontconfig pattern such as "sans-serif:size=10".
  * if font is NULL, a default font is used.
+ *
+ * fallback_font names the family drawn for characters the font lacks, such as
+ * Nerd Font icons in the supplemental planes. an empty string draws the
+ * missing-glyph box instead; NULL keeps the library default.
  */
 struct swc_decor_text {
 	bool enabled;
@@ -633,6 +654,7 @@ struct swc_decor_text {
 	uint32_t padding;
 	int32_t offset_x, offset_y;
 	const char *font;
+	const char *fallback_font;
 };
 
 /**
@@ -792,13 +814,16 @@ enum {
 /* WM input scoped to one screen, with keysyms and global 24.8 coordinates.
  * Keys, buttons, and axes outside that screen follow normal dispatch. Motion
  * callbacks also receive crossings so the WM can restore focus elsewhere.
- * Callbacks receive presses only. Releases remain consumed after end().
- * cancel is called on session lock, deactivate, and shutdown. */
+ * global_keyboard takes keys wherever the pointer is, for a prompt that has
+ * to be typable without moving the mouse onto its monitor. Callbacks receive
+ * presses only. Releases remain consumed after end(). cancel is called on
+ * session lock, deactivate, and shutdown. */
 struct swc_input_mode_handler {
     void (*key)(void *, uint32_t keysym, uint32_t modifiers);
     void (*motion)(void *, int32_t x, int32_t y);
     void (*button)(void *, uint32_t button);
     void (*cancel)(void *);
+    bool global_keyboard;
 };
 bool swc_input_mode_begin(struct swc_screen *, const struct swc_input_mode_handler *, void *);
 void swc_input_mode_end(void);

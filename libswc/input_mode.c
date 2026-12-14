@@ -29,7 +29,8 @@ bool input_mode_active(void)
 static bool key(struct keyboard *keyboard, uint32_t time, struct key *key, uint32_t state)
 {
 	if (!state) return true;
-	if (!input_mode_active()) return false;
+	if (!mode) return false;
+	if (!mode->global_keyboard && !input_mode_active()) return false;
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(keyboard->xkb.state, XKB_KEY(key->press.value));
 	/* Preserve the compositor's VT escape route. */
 	if (sym >= XKB_KEY_XF86Switch_VT_1 && sym <= XKB_KEY_XF86Switch_VT_12) return false;

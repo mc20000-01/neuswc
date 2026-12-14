@@ -132,6 +132,7 @@ struct compositor_view {
 		struct decor_part_buffer parts[8];
 		char *string;
 		char *font_name;
+		char *font_fallback_name;
 		struct wld_font *font;
 		bool damaged;
 	} decor;
