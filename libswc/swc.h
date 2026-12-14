@@ -851,6 +851,17 @@ typedef void (*swc_binding_handler)(void *data, uint32_t time, uint32_t value,
 typedef void (*swc_axis_binding_handler)(void *data, uint32_t time,
                                          uint32_t axis, int32_t value120);
 
+enum swc_gesture_phase {
+	SWC_GESTURE_BEGIN,
+	SWC_GESTURE_UPDATE,
+	SWC_GESTURE_END,
+};
+
+typedef void (*swc_gesture_binding_handler)(void *data,
+                                            enum swc_gesture_phase phase,
+                                            uint32_t fingers, int32_t dx,
+                                            int32_t dy);
+
 /**
  * Register a new input binding.
  *
@@ -906,6 +917,27 @@ swc_pointer_grab_end(void);
 int
 swc_add_axis_binding(uint32_t modifiers, uint32_t axis,
                      swc_axis_binding_handler handler, void *data);
+
+/**
+ * register a new touchpad swipe gesture binding
+ *
+ * `fingers` is the number of fingers the gesture must use; 0 matches any
+ * count. The handler receives `dx`/`dy` in surface pixels, positive to the
+ * right and down, as the movement since the previous phase. A gesture that is
+ * not claimed by a handler is simply ignored.
+ */
+int
+swc_add_gesture_binding(uint32_t fingers, swc_gesture_binding_handler handler,
+                        void *data);
+
+/**
+ * Scale wheel and touchpad scrolling.
+ *
+ * `factor` multiplies libinput's values before they reach clients; 1.0 is
+ * libinput's own speed, 0.5 is half. Values outside 0.05 to 20 are ignored.
+ */
+void
+swc_set_scroll_factor(double factor);
 
 /* }}} */
 

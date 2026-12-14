@@ -25,6 +25,9 @@
 #define SWC_BINDINGS_H
 
 #include <stdbool.h>
+#include <stdint.h>
+
+#include "swc.h"
 
 struct swc_bindings {
 	struct keyboard_handler *keyboard_handler;
@@ -35,5 +38,10 @@ bool
 bindings_initialize(void);
 void
 bindings_finalize(void);
+
+/* Feed a touchpad swipe to the registered gesture bindings. */
+bool
+handle_gesture(enum swc_gesture_phase phase, uint32_t fingers, int32_t dx,
+               int32_t dy);
 
 #endif

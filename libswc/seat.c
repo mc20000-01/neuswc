@@ -22,6 +22,7 @@
  */
 
 #include "seat.h"
+#include "bindings.h"
 #include "compositor.h"
 #include "data_device.h"
 #include "event.h"
@@ -44,12 +45,40 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #include <libinput.h>
+
+/*
+ * Wheel and touchpad scroll speed, relative to libinput's 1:1 default. Many
+ * mice send one full notch with a small finger movement, which most toolkits
+ * turn into several lines, so a window manager may want a smaller step. It is
+ * applied to both the axis value and the 120-unit value, so clients that use
+ * either stay in step with each other.
+ */
+static double scroll_factor = 1.0;
+
+EXPORT void
+swc_set_scroll_factor(double factor)
+{
+	if (factor >= 0.05 && factor <= 20.0)
+		scroll_factor = factor;
+}
+
+static int32_t
+scale_value120(int32_t value120)
+{
+	int32_t scaled = (int32_t)llround((double)value120 * scroll_factor);
+
+	if (!scaled && value120)
+		scaled = value120 > 0 ? 1 : -1;
+	return scaled;
+}
+
 #if defined(__linux__)
 #include <linux/input.h>
 #elif defined(__FreeBSD__)
@@ -367,6 +396,7 @@ handle_libinput_data(int fd, uint32_t mask, void *data)
 		struct libinput_event_keyboard *k;
 		struct libinput_event_pointer *p;
 		struct libinput_event_touch *t;
+		struct libinput_event_gesture *g;
 	} event;
 	wl_fixed_t x, y, value;
 	uint32_t time, key, state;
@@ -541,12 +571,14 @@ handle_libinput_data(int fd, uint32_t mask, void *data)
 				case BTN_GEAR_DOWN:
 					pointer_handle_axis(&seat->pointer, time,
 					                    WL_POINTER_AXIS_VERTICAL_SCROLL, source,
-					                    wl_fixed_from_int(10), 120);
+					                    wl_fixed_from_double(10 * scroll_factor),
+					                    scale_value120(120));
 					break;
 				case BTN_GEAR_UP:
 					pointer_handle_axis(&seat->pointer, time,
 					                    WL_POINTER_AXIS_VERTICAL_SCROLL, source,
-					                    wl_fixed_from_int(-10), -120);
+					                    wl_fixed_from_double(-10 * scroll_factor),
+					                    scale_value120(-120));
 					break;
 				}
 			}
@@ -569,10 +601,12 @@ handle_libinput_data(int fd, uint32_t mask, void *data)
 			        event.p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL)) {
 				value = wl_fixed_from_double(
 				    libinput_event_pointer_get_scroll_value(
-				        event.p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL));
+				        event.p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL) *
+				    scroll_factor);
 				if (source == WL_POINTER_AXIS_SOURCE_WHEEL) {
-					value120 = libinput_event_pointer_get_scroll_value_v120(
-					    event.p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+					value120 = scale_value120(
+					    (int32_t)libinput_event_pointer_get_scroll_value_v120(
+					        event.p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL));
 				}
 				pointer_handle_axis(&seat->pointer, time,
 				                    WL_POINTER_AXIS_VERTICAL_SCROLL, source,
@@ -582,16 +616,41 @@ handle_libinput_data(int fd, uint32_t mask, void *data)
 			        event.p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL)) {
 				value = wl_fixed_from_double(
 				    libinput_event_pointer_get_scroll_value(
-				        event.p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL));
+				        event.p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL) *
+				    scroll_factor);
 				if (source == WL_POINTER_AXIS_SOURCE_WHEEL) {
-					value120 = libinput_event_pointer_get_scroll_value_v120(
-					    event.p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
+					value120 = scale_value120(
+					    (int32_t)libinput_event_pointer_get_scroll_value_v120(
+					        event.p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL));
 				}
 				pointer_handle_axis(&seat->pointer, time,
 				                    WL_POINTER_AXIS_HORIZONTAL_SCROLL, source,
 				                    value, value120);
 			}
 			pointer_handle_frame(&seat->pointer);
+			break;
+		case LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN:
+			event.g = libinput_event_get_gesture_event(generic_event);
+			handle_gesture(SWC_GESTURE_BEGIN,
+			               libinput_event_gesture_get_finger_count(event.g), 0, 0);
+			break;
+		case LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE:
+			event.g = libinput_event_get_gesture_event(generic_event);
+			handle_gesture(SWC_GESTURE_UPDATE,
+			               libinput_event_gesture_get_finger_count(event.g),
+			               (int32_t)lround(
+			                   libinput_event_gesture_get_dx(event.g)),
+			               (int32_t)lround(
+			                   libinput_event_gesture_get_dy(event.g)));
+			break;
+		case LIBINPUT_EVENT_GESTURE_SWIPE_END:
+			event.g = libinput_event_get_gesture_event(generic_event);
+			handle_gesture(SWC_GESTURE_END,
+			               libinput_event_gesture_get_finger_count(event.g),
+			               (int32_t)lround(
+			                   libinput_event_gesture_get_dx(event.g)),
+			               (int32_t)lround(
+			                   libinput_event_gesture_get_dy(event.g)));
 			break;
 		default:
 			break;

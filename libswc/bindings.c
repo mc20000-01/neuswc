@@ -126,6 +126,14 @@ swc_binding_batch_commit(struct swc_binding_batch *batch)
 }
 static struct wl_array axis_bindings;
 
+struct gesture_binding {
+	uint32_t fingers;
+	swc_gesture_binding_handler handler;
+	void *data;
+};
+
+static struct wl_array gesture_bindings;
+
 const struct swc_bindings swc_bindings = {
     .keyboard_handler = &key_binding_handler,
     .pointer_handler = &button_binding_handler,
@@ -326,11 +334,34 @@ handle_axis(struct pointer_handler *handler, uint32_t time,
 }
 
 bool
+handle_gesture(enum swc_gesture_phase phase, uint32_t fingers, int32_t dx,
+               int32_t dy)
+{
+	struct gesture_binding *binding;
+
+	if (session_lock_active()) {
+		return false;
+	}
+
+	wl_array_for_each(binding, &gesture_bindings)
+	{
+		if (binding->fingers && binding->fingers != fingers)
+			continue;
+		if (binding->handler)
+			binding->handler(binding->data, phase, fingers, dx, dy);
+		return true;
+	}
+
+	return false;
+}
+
+bool
 bindings_initialize(void)
 {
 	wl_list_init(&key_bindings);
 	wl_list_init(&button_bindings);
 	wl_array_init(&axis_bindings);
+	wl_array_init(&gesture_bindings);
 
 	return true;
 }
@@ -347,6 +378,7 @@ bindings_finalize(void)
 		}
 	}
 	wl_array_release(&axis_bindings);
+	wl_array_release(&gesture_bindings);
 }
 
 EXPORT int
@@ -425,6 +457,23 @@ swc_add_axis_binding(uint32_t modifiers, uint32_t axis,
 
 	binding->axis = axis;
 	binding->modifiers = modifiers;
+	binding->handler = handler;
+	binding->data = data;
+
+	return 0;
+}
+
+EXPORT int
+swc_add_gesture_binding(uint32_t fingers, swc_gesture_binding_handler handler,
+                        void *data)
+{
+	struct gesture_binding *binding;
+
+	if (!(binding = wl_array_add(&gesture_bindings, sizeof(*binding)))) {
+		return -ENOMEM;
+	}
+
+	binding->fingers = fingers;
 	binding->handler = handler;
 	binding->data = data;
 
