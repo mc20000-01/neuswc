@@ -128,6 +128,12 @@ if input_backend == 'libinput'
   if udev.found()
     add_project_arguments('-DENABLE_LIBUDEV', language: 'c')
   endif
+  if cc.has_function('libinput_device_get_id_bustype', dependencies: libinput)
+    add_project_arguments('-DHAVE_LIBINPUT_DEVICE_GET_ID_BUSTYPE', language: 'c')
+  endif
+  if cc.has_function('libinput_device_tablet_pad_get_num_dials', dependencies: libinput)
+    add_project_arguments('-DHAVE_LIBINPUT_TABLET_PAD_DIAL', language: 'c')
+  endif
   requires_private += [libinput, udev]
 endif
 

@@ -691,8 +691,12 @@ group_has_strip(struct tablet_pad_group *group, uint32_t index)
 static bool
 group_has_dial(struct tablet_pad_group *group, uint32_t index)
 {
+#ifdef HAVE_LIBINPUT_TABLET_PAD_DIAL
 	return !group->mode_group ||
 	       libinput_tablet_pad_mode_group_has_dial(group->mode_group, index);
+#else
+	(void)group; (void)index; return false;
+#endif
 }
 
 static void
@@ -1294,7 +1298,11 @@ create_device(struct libinput_device *libinput_device)
 	device->path = device_path(libinput_device);
 	device->vid = libinput_device_get_id_vendor(libinput_device);
 	device->pid = libinput_device_get_id_product(libinput_device);
+#ifdef HAVE_LIBINPUT_DEVICE_GET_ID_BUSTYPE
 	device->bustype = libinput_device_get_id_bustype(libinput_device);
+#else
+	device->bustype = 0;
+#endif
 	wl_list_init(&device->resources);
 	wl_list_insert(&tablet_devices, &device->link);
 
@@ -1360,7 +1368,11 @@ create_pad(struct libinput_device *libinput_device)
 	    libinput_device_tablet_pad_get_num_buttons(libinput_device);
 	pad->nrings = libinput_device_tablet_pad_get_num_rings(libinput_device);
 	pad->nstrips = libinput_device_tablet_pad_get_num_strips(libinput_device);
+#ifdef HAVE_LIBINPUT_TABLET_PAD_DIAL
 	pad->ndials = libinput_device_tablet_pad_get_num_dials(libinput_device);
+#else
+	pad->ndials = 0;
+#endif
 	create_pad_groups(pad, libinput_device);
 	pad->surface_destroy.notify = pad_surface_destroyed;
 	wl_list_init(&pad->surface_destroy.link);
@@ -1907,7 +1919,9 @@ tablet_handle_pad_event(struct libinput_event *event)
 	case LIBINPUT_EVENT_TABLET_PAD_BUTTON:
 	case LIBINPUT_EVENT_TABLET_PAD_RING:
 	case LIBINPUT_EVENT_TABLET_PAD_STRIP:
+#ifdef HAVE_LIBINPUT_TABLET_PAD_DIAL
 	case LIBINPUT_EVENT_TABLET_PAD_DIAL:
+#endif
 		/* Pad keys are not part of a mode group; everything else is. */
 		pad_notify_mode(pad, pad_event, time);
 		break;
@@ -1946,11 +1960,13 @@ tablet_handle_pad_event(struct libinput_event *event)
 		               libinput_event_tablet_pad_get_strip_source(pad_event) ==
 		                   LIBINPUT_TABLET_PAD_STRIP_SOURCE_FINGER);
 		break;
+#ifdef HAVE_LIBINPUT_TABLET_PAD_DIAL
 	case LIBINPUT_EVENT_TABLET_PAD_DIAL:
 		pad_send_dial(pad, client, time,
 		              libinput_event_tablet_pad_get_dial_number(pad_event),
 		              libinput_event_tablet_pad_get_dial_delta_v120(pad_event));
 		break;
+#endif
 	default:
 		break;
 	}

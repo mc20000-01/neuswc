@@ -433,7 +433,9 @@ handle_libinput_data(int fd, uint32_t mask, void *data)
 		case LIBINPUT_EVENT_TABLET_PAD_KEY:
 		case LIBINPUT_EVENT_TABLET_PAD_RING:
 		case LIBINPUT_EVENT_TABLET_PAD_STRIP:
+#ifdef HAVE_LIBINPUT_TABLET_PAD_DIAL
 		case LIBINPUT_EVENT_TABLET_PAD_DIAL:
+#endif
 			idle_notify_activity();
 			break;
 		default:
