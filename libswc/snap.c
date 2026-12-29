@@ -9,6 +9,7 @@
 
 #include "swc_snap-server-protocol.h"
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <wayland-server.h>
@@ -138,6 +139,69 @@ snap_render_cursor(struct wld_renderer *renderer, struct screen *screen,
 	pixman_region32_intersect_rect(&region, &region, -x, -y, rect->width, rect->height);
 	wld_blend_region(renderer, buffer, x, y, &region);
 	pixman_region32_fini(&region);
+	return true;
+}
+
+/* Capture a screen for the compositor itself, without a Wayland client.
+ * The returned pixels are a private malloc'd copy in ARGB8888 order. */
+EXPORT bool
+swc_screen_capture(struct swc_screen *base, uint32_t **pixels, uint32_t *width,
+                   uint32_t *height)
+{
+	if (!base || !pixels || !width || !height) {
+		return false;
+	}
+	*pixels = NULL;
+	*width = 0;
+	*height = 0;
+	struct screen *screen = (struct screen *)base;
+	bool found = false;
+	struct screen *s;
+	wl_list_for_each(s, &swc.screens, link) {
+		if (s == screen) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		return false;
+	}
+	uint32_t w = screen->base.geometry.width;
+	uint32_t h = screen->base.geometry.height;
+	if (!w || !h || w > UINT32_MAX / 4u ||
+	    (size_t)h > SIZE_MAX / ((size_t)w * 4u)) {
+		return false;
+	}
+	struct wld_buffer *buffer = compositor_render_to_shm(screen);
+	if (!buffer) {
+		return false;
+	}
+	size_t row_bytes = (size_t)w * 4u;
+	uint32_t *copy = malloc(row_bytes * (size_t)h);
+	if (!copy) {
+		wld_buffer_unreference(buffer);
+		return false;
+	}
+	if (buffer->width < w || buffer->height < h || buffer->pitch < row_bytes ||
+	    !wld_map(buffer) || !buffer->map) {
+		if (buffer->map) {
+			wld_unmap(buffer);
+		}
+		wld_buffer_unreference(buffer);
+		free(copy);
+		return false;
+	}
+	for (uint32_t y = 0; y < h; y++) {
+		memcpy((uint8_t *)copy + (size_t)y * row_bytes,
+		       (const uint8_t *)buffer->map + (size_t)y * buffer->pitch,
+		       row_bytes);
+	}
+	snap_overlay_cursor((uint8_t *)copy, w, h, (uint32_t)row_bytes, screen);
+	wld_unmap(buffer);
+	wld_buffer_unreference(buffer);
+	*pixels = copy;
+	*width = w;
+	*height = h;
 	return true;
 }
 

@@ -841,6 +841,13 @@ bool swc_window_overview_geometry(struct swc_window *, struct swc_rectangle *);
 bool swc_overview_begin(struct swc_screen *, const struct swc_overview_item *, unsigned n);
 void swc_overview_end(void);
 
+/* Capture one screen into newly allocated, tightly packed premultiplied
+ * ARGB8888 pixels. The capture includes compositor overlays and the cursor.
+ * On success the caller frees *pixels with free(). */
+bool
+swc_screen_capture(struct swc_screen *screen, uint32_t **pixels,
+                   uint32_t *width, uint32_t *height);
+
 enum swc_binding_type {
 	SWC_BINDING_KEY,
 	SWC_BINDING_BUTTON,
