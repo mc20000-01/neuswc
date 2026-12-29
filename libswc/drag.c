@@ -29,13 +29,89 @@
 #include "keyboard.h"
 #include "pointer.h"
 #include "seat.h"
+#include "session_lock.h"
 #include "surface.h"
 #include "titlebar.h"
 #include "util.h"
+#include "swc.h"
 
+#include <errno.h>
 #include <linux/input-event-codes.h>
 #include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 #include <wayland-server.h>
+
+struct internal_uri {
+	char *text;
+	size_t length;
+};
+
+static void
+internal_uri_send(void *user, const char *mime_type, int fd)
+{
+	(void)mime_type;
+	struct internal_uri *uri = user;
+	if (uri) {
+		size_t off = 0;
+		while (off < uri->length) {
+			ssize_t n = write(fd, uri->text + off, uri->length - off);
+			if (n < 0 && errno == EINTR)
+				continue;
+			if (n <= 0)
+				break;
+			off += (size_t)n;
+		}
+	}
+	close(fd);
+}
+
+static const struct data_source_impl internal_uri_impl = {
+	.send = internal_uri_send,
+	.cancelled = NULL,
+};
+
+static struct internal_uri *
+internal_uri_create(const char *path)
+{
+	if (!path || path[0] != '/' || !*path)
+		return NULL;
+	size_t len = strlen(path);
+	if (len > (SIZE_MAX - 16u) / 3u)
+		return NULL;
+	char *text = malloc(7u + len * 3u + 3u);
+	struct internal_uri *uri = malloc(sizeof(*uri));
+	if (!text || !uri) {
+		free(text);
+		free(uri);
+		return NULL;
+	}
+	memcpy(text, "file://", 7u);
+	size_t at = 7u;
+	static const char hex[] = "0123456789ABCDEF";
+	for (size_t i = 0; i < len; ++i) {
+		unsigned char c = (unsigned char)path[i];
+		bool plain = c == '/' || (c >= 'A' && c <= 'Z') ||
+		             (c >= 'a' && c <= 'z') ||
+		             (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+		             c == '_' || c == '~';
+		if (plain) {
+			text[at++] = (char)c;
+		} else {
+			text[at++] = '%';
+			text[at++] = hex[c >> 4];
+			text[at++] = hex[c & 15u];
+		}
+	}
+	text[at++] = '\r';
+	text[at++] = '\n';
+	text[at] = '\0';
+	uri->text = text;
+	uri->length = at;
+	return uri;
+}
 
 /*
  * There is one seat, so there is at most one drag, and its state lives here
@@ -59,6 +135,9 @@ static struct {
 
 	struct wl_resource *source; /* wl_data_source, NULL for an internal drag */
 	struct wl_listener source_destroy;
+	struct data *internal_data;
+	struct internal_uri *internal_uri;
+	bool click_drop;
 
 	/* The view under the pointer, and what we have told it. */
 	struct compositor_view *focus;
@@ -117,8 +196,10 @@ compute_action(void)
 		return WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
 	}
 
-	source_actions =
-	    drag.source ? data_source_actions(drag.source) : DATA_DND_ACTION_ALL;
+	source_actions = drag.source ? data_source_actions(drag.source)
+	                              : drag.internal_data
+	                                    ? data_dnd_actions(drag.internal_data)
+	                                    : DATA_DND_ACTION_ALL;
 	matched = source_actions & drag.offer_actions;
 
 	if (!matched) {
@@ -155,6 +236,16 @@ release_source(void)
 		wl_list_remove(&drag.source_destroy.link);
 		drag.source = NULL;
 	}
+	if (drag.internal_data) {
+		data_destroy_internal(drag.internal_data);
+		drag.internal_data = NULL;
+	}
+	if (drag.internal_uri) {
+		free(drag.internal_uri->text);
+		free(drag.internal_uri);
+		drag.internal_uri = NULL;
+	}
+	drag.click_drop = false;
 }
 
 /* Drop our references to the target without telling it anything. */
@@ -204,10 +295,9 @@ handle_offer_destroy(struct wl_listener *listener, void *data)
 	 * to; the source has been waiting on a transfer that will never come. */
 	if (drag.dropped) {
 		drag.dropped = false;
-		if (drag.source) {
+		if (drag.source)
 			wl_data_source_send_cancelled(drag.source);
-			release_source();
-		}
+		release_source();
 		restore_pointer();
 	}
 }
@@ -225,10 +315,9 @@ handle_device_destroy(struct wl_listener *listener, void *data)
 	forget_focus();
 	if (drag.dropped) {
 		drag.dropped = false;
-		if (drag.source) {
+		if (drag.source)
 			wl_data_source_send_cancelled(drag.source);
-			release_source();
-		}
+		release_source();
 	}
 	restore_pointer();
 }
@@ -282,19 +371,30 @@ set_focus(struct compositor_view *view)
 		return;
 	}
 
-	if (drag.source) {
-		offer =
-		    data_offer_new(client, drag.source, wl_resource_get_version(device));
+	if (drag.source || drag.internal_data) {
+		if (drag.source) {
+			offer = data_offer_new(client, drag.source,
+			                        wl_resource_get_version(device));
+		} else {
+			offer = data_offer_new_for(client, drag.internal_data,
+			                            wl_resource_get_version(device));
+		}
 		if (!offer) {
 			wl_client_post_no_memory(client);
 			return;
 		}
 		wl_data_device_send_data_offer(device, offer);
-		data_send_mime_types(drag.source, offer);
+		if (drag.source) {
+			data_send_mime_types(drag.source, offer);
+		} else {
+			data_send_mime_types_for(drag.internal_data, offer);
+		}
+		uint32_t actions = drag.source
+		    ? data_source_actions(drag.source)
+		    : data_dnd_actions(drag.internal_data);
 		if (wl_resource_get_version(offer)
 		    >= WL_DATA_OFFER_SOURCE_ACTIONS_SINCE_VERSION) {
-			wl_data_offer_send_source_actions(offer,
-			                                  data_source_actions(drag.source));
+			wl_data_offer_send_source_actions(offer, actions);
 		}
 		drag.offer = offer;
 		drag.offer_destroy.notify = &handle_offer_destroy;
@@ -307,6 +407,11 @@ set_focus(struct compositor_view *view)
 	surface_coords(view, &sx, &sy);
 	wl_data_device_send_enter(device, wl_display_next_serial(swc.display),
 	                          view->surface->resource, sx, sy, offer);
+	if (drag.internal_data && drag.offer_actions == 0) {
+		/* Some targets accept the copy default without calling set_actions. */
+		drag.offer_actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+		drag.preferred_action = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+	}
 	update_action();
 }
 
@@ -419,6 +524,8 @@ end_grab(void)
 	wl_list_remove(&drag.pointer_handler.link);
 	wl_list_remove(&drag.keyboard_handler.link);
 	destroy_icon();
+	if (drag.internal_uri)
+		swc_set_cursor(SWC_CURSOR_DEFAULT);
 }
 
 /*
@@ -451,12 +558,18 @@ cancel_drag(void)
 {
 	end_grab();
 	leave_focus();
-	if (drag.source) {
+	if (drag.source)
 		wl_data_source_send_cancelled(drag.source);
-		release_source();
-	}
+	release_source();
 	drag.dropped = false;
 	restore_pointer();
+}
+
+void
+drag_cancel(void)
+{
+	if (drag.active || drag.dropped)
+		cancel_drag();
 }
 
 static void
@@ -479,6 +592,11 @@ drop(void)
 		wl_data_source_send_dnd_drop_performed(drag.source);
 		/* The source is not done until the destination says so, so keep both
 		 * ends around for wl_data_offer.finish. */
+		drag.dropped = true;
+		return;
+	}
+	if (drag.internal_data) {
+		/* The target still has to request the URI list and finish the offer. */
 		drag.dropped = true;
 		return;
 	}
@@ -544,6 +662,16 @@ handle_button(struct pointer_handler *handler, uint32_t time,
 	(void)handler;
 	(void)time;
 
+	/* A compositor-owned file drag is picked up by one click and dropped by
+	 * the next. Right click cancels instead of dropping. */
+	if (drag.active && drag.click_drop
+	    && state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		if (button->press.value == BTN_LEFT)
+			drop();
+		else
+			cancel_drag();
+		return true;
+	}
 	/* The button that started the drag still names this handler even after the
 	 * drag has ended, so its release arrives here either way. */
 	if (drag.active && state == WL_POINTER_BUTTON_STATE_RELEASED
@@ -650,6 +778,74 @@ drag_start(struct data_device *data_device, struct wl_resource *device_resource,
 
 	set_focus(compositor_view_at(wl_fixed_to_int(pointer->x),
 	                             wl_fixed_to_int(pointer->y)));
+}
+
+EXPORT bool
+swc_drag_file_begin(const char *path)
+{
+	struct pointer *pointer = swc.seat ? swc.seat->pointer : NULL;
+	struct keyboard *keyboard = swc.seat ? swc.seat->keyboard : NULL;
+	if (!swc.active || !pointer || !keyboard || !swc.seat->data_device ||
+	    session_lock_active())
+		return false;
+	struct internal_uri *uri = internal_uri_create(path);
+	if (!uri)
+		return false;
+	struct data *data = data_create_internal(&internal_uri_impl, uri);
+	if (!data || !data_add_mime_type(data, "text/uri-list")) {
+		if (data)
+			data_destroy_internal(data);
+		free(uri->text);
+		free(uri);
+		return false;
+	}
+	data_set_dnd_actions(data, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+
+	if (drag.active || drag.dropped)
+		cancel_drag();
+	forget_focus();
+	release_source();
+	drag.dropped = false;
+
+	drag.data_device = swc.seat->data_device;
+	drag.button = 0;
+	drag.source = NULL;
+	drag.internal_data = data;
+	drag.internal_uri = uri;
+	drag.click_drop = true;
+
+	drag.pointer_handler.motion = &handle_motion;
+	drag.pointer_handler.button = &handle_button;
+	drag.pointer_handler.axis = NULL;
+	drag.pointer_handler.frame = NULL;
+	drag.pointer_handler.pending = 0;
+	drag.keyboard_handler.key = &handle_key;
+	drag.keyboard_handler.modifiers = NULL;
+	wl_list_insert(&pointer->handlers, &drag.pointer_handler.link);
+	wl_list_insert(&keyboard->handlers, &drag.keyboard_handler.link);
+	drag.active = true;
+	pointer_set_focus(pointer, NULL);
+	swc_set_cursor(SWC_CURSOR_GRABBING);
+
+	int32_t ix = wl_fixed_to_int(pointer->x);
+	int32_t iy = wl_fixed_to_int(pointer->y);
+	struct compositor_view *view = compositor_view_at(ix, iy);
+	if (view && titlebar_hit(view, ix, iy) != -2)
+		view = NULL;
+	set_focus(view);
+	return true;
+}
+
+EXPORT bool
+swc_drag_file_active(void)
+{
+	return drag.internal_uri && (drag.active || drag.dropped);
+}
+
+EXPORT void
+swc_drag_cancel(void)
+{
+	drag_cancel();
 }
 
 void

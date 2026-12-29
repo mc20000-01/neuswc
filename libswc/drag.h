@@ -24,6 +24,7 @@
 #ifndef SWC_DRAG_H
 #define SWC_DRAG_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 struct data_device;
@@ -54,5 +55,9 @@ void
 drag_offer_finish(struct wl_resource *offer);
 void
 drag_source_actions_changed(struct wl_resource *source);
+
+/* Cancel whichever drag is active (client or compositor-owned). */
+void
+drag_cancel(void);
 
 #endif

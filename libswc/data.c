@@ -322,6 +322,24 @@ data_set_internal_user(struct data *data, void *user)
 	data->impl_data = user;
 }
 
+void
+data_set_dnd_actions(struct data *data, uint32_t actions)
+{
+	if (!data) {
+		return;
+	}
+	data->dnd_actions = actions & DATA_DND_ACTION_ALL;
+	if (data->source) {
+		drag_source_actions_changed(data->source);
+	}
+}
+
+uint32_t
+data_dnd_actions(struct data *data)
+{
+	return data ? data->dnd_actions : 0;
+}
+
 bool
 data_add_mime_type(struct data *data, const char *mime_type)
 {

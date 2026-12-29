@@ -848,6 +848,13 @@ bool
 swc_screen_capture(struct swc_screen *screen, uint32_t **pixels,
                    uint32_t *width, uint32_t *height);
 
+/* Start a compositor-owned drag of one local file under the pointer.
+ * The offered MIME type is text/uri-list with COPY action. The file stays
+ * attached until the next left click drops it; Esc or another drag cancels. */
+bool swc_drag_file_begin(const char *path);
+bool swc_drag_file_active(void);
+void swc_drag_cancel(void);
+
 enum swc_binding_type {
 	SWC_BINDING_KEY,
 	SWC_BINDING_BUTTON,

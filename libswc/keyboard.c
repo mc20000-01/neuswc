@@ -27,6 +27,7 @@
 
 #include "keyboard.h"
 #include "compositor.h"
+#include "input.h"
 #include "internal.h"
 #include "session_lock.h"
 #include "surface.h"
@@ -61,6 +62,9 @@ enter(struct input_focus_handler *handler,
 	uint32_t serial;
 
 	serial = wl_display_next_serial(swc.display);
+	/* The enter serial is valid for set_selection; clipboard tools such as
+	 * wl-copy get focus from a short-lived window and use it immediately. */
+	input_record_serial(keyboard->focus.client, serial);
 	wl_resource_for_each(resource, resources)
 	{
 		wl_keyboard_send_enter(

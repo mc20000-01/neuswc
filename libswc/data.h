@@ -54,10 +54,13 @@ data_source_new(struct wl_client *client, uint32_t version, uint32_t id);
 /* A source the compositor answers for itself, with no client behind it. */
 struct data *
 data_create_internal(const struct data_source_impl *impl, void *user);
-void
-data_set_internal_user(struct data *data, void *user);
+void data_set_internal_user(struct data *data, void *user);
 bool
 data_add_mime_type(struct data *data, const char *mime_type);
+void
+data_set_dnd_actions(struct data *data, uint32_t actions);
+uint32_t
+data_dnd_actions(struct data *data);
 void
 data_destroy_internal(struct data *data);
 /* Hand the selection to fd as mime_type, whoever owns it. Takes fd. */

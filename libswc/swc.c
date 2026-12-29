@@ -26,6 +26,7 @@
 #include "compositor.h"
 #include "cursor_shape.h"
 #include "data_device_manager.h"
+#include "drag.h"
 #include "drm_syncobj.h"
 #ifdef ENABLE_DRM
 #include "drm.h"
@@ -173,6 +174,7 @@ void
 swc_deactivate(void)
 {
 	input_mode_cancel();
+	drag_cancel();
 	swc_overview_end();
 	swc.active = false;
 	send_event(&swc.event_signal, SWC_EVENT_DEACTIVATED, NULL);
@@ -531,6 +533,7 @@ swc_finalize(void)
 	/* Resources carry listeners into seats, views and renderer state. */
 	wl_display_destroy_clients(swc.display);
 	input_mode_cancel();
+	drag_cancel();
 	swc_overview_end();
 #ifdef ENABLE_XWAYLAND
 	xserver_finalize();
