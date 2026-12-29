@@ -10,6 +10,7 @@
 
 #include <stdlib.h>
 #include <wld/wld.h>
+#include <wld/drm.h>
 
 struct wallpaper_output {
 	struct screen *screen;
@@ -158,7 +159,7 @@ swc_wallpaper_prepare(const uint32_t *pixels, uint32_t width, uint32_t height,
 		                                 prepared->background);
 		if (staged)
 			output->native = wld_create_buffer(swc.backend->context, w, h,
-			                                  WLD_FORMAT_XRGB8888, 0);
+			                                  WLD_FORMAT_XRGB8888, WLD_DRM_FLAG_SCANOUT);
 		staged = staged && output->native &&
 		    (wld_capabilities(renderer, cpu) & WLD_CAPABILITY_READ) &&
 		    /* Materialize and validate the upload texture before the copy. No
