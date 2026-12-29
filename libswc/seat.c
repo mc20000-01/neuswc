@@ -515,7 +515,9 @@ handle_libinput_data(int fd, uint32_t mask, void *data)
 		case LIBINPUT_EVENT_TABLET_PAD_BUTTON:
 		case LIBINPUT_EVENT_TABLET_PAD_RING:
 		case LIBINPUT_EVENT_TABLET_PAD_STRIP:
+#ifdef HAVE_LIBINPUT_TABLET_PAD_DIAL
 		case LIBINPUT_EVENT_TABLET_PAD_DIAL:
+#endif
 			tablet_handle_pad_event(generic_event);
 			break;
 		case LIBINPUT_EVENT_KEYBOARD_KEY:
